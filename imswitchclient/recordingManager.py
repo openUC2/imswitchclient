@@ -4,12 +4,13 @@ import json
 import numpy as np
 import PIL
 import io
-import cv2
 import threading
 import time
 import enum
 import base64
 import PIL.Image
+
+from .api import endpoints_by_controller
 
 class SaveFormat(enum.Enum):
     TIFF = 1
@@ -26,68 +27,104 @@ def _formatValue(save_format):
     return save_format.value if isinstance(save_format, SaveFormat) else int(save_format)
 
 
+def _decode_jpeg_bgr(jpg_data):
+    """A JPEG as a BGR uint8 array (OpenCV's channel order), with OpenCV if it is
+    installed, else with Pillow."""
+    try:
+        import cv2
+    except ImportError:
+        cv2 = None
+    if cv2 is not None:
+        return cv2.imdecode(np.frombuffer(jpg_data, np.uint8), cv2.IMREAD_COLOR)
+    try:
+        rgb = np.array(PIL.Image.open(io.BytesIO(jpg_data)).convert("RGB"))
+    except Exception:
+        return None
+    return np.ascontiguousarray(rgb[..., ::-1])
+
+
 class MJPEGStreamReceiver:
-    def __init__(self, stream_url):
+    """Reads an MJPEG stream in a background thread and keeps the newest frame."""
+
+    def __init__(self, stream_url, read_timeout=10):
         self.stream_url = stream_url
+        self.read_timeout = read_timeout
         self.frame = None
         self.streaming = False
         self.thread = None
+        self._response = None
         self.lock = threading.Lock()
 
     def startStream(self):
-        if not self.streaming:
-            self.streaming = True
-            self.thread = threading.Thread(target=self._pull_frames, daemon=True)
-            self.thread.start()
+        if self.streaming:
+            return
+        response = requests.get(self.stream_url, stream=True, verify=False,
+                                timeout=(5, self.read_timeout))
+        ctype = response.headers.get("content-type", "")
+        if response.status_code != 200 or not ctype.startswith("multipart/"):
+            answer = response.text[:200] if not ctype.startswith("multipart/") else ""
+            response.close()
+            raise RuntimeError(
+                f"The server sends no MJPEG stream at {self.stream_url} (HTTP "
+                f"{response.status_code}: {answer}). It cannot while the camera streams to the "
+                f"browser in another format; client.socketClient.latest_frame() gives that "
+                f"stream's newest frame.")
+        self._response = response
+        self.streaming = True
+        self.thread = threading.Thread(target=self._pull_frames, daemon=True)
+        self.thread.start()
 
     def _pull_frames(self):
-        # Continuously pull frames from the MJPEG stream
-        with requests.get(self.stream_url, stream=True, verify=False) as response:
-            if response.status_code == 200:
-                bytes_stream = bytes()
-                for chunk in response.iter_content(chunk_size=1024):
-                    bytes_stream += chunk
-                    a = bytes_stream.find(b'\xff\xd8')  # Start of JPEG
-                    b = bytes_stream.find(b'\xff\xd9')  # End of JPEG
-                    if a != -1 and b != -1:
-                        jpg_data = bytes_stream[a:b+2]
-                        bytes_stream = bytes_stream[b+2:]
-
-                        # Decode the image and store it
-                        image = cv2.imdecode(np.frombuffer(jpg_data, np.uint8), cv2.IMREAD_COLOR)
-                        if image is not None:
-                            with self.lock:
-                                self.frame = image
+        buffer = b""
+        try:
+            for chunk in self._response.iter_content(chunk_size=4096):
+                if not self.streaming:
+                    break
+                buffer += chunk
+                newest = None
+                while True:     # every complete JPEG in the buffer; only the newest is decoded
+                    a = buffer.find(b"\xff\xd8")                 # start of JPEG
+                    if a == -1:
+                        buffer = buffer[-1:]                       # a marker may be split
+                        break
+                    b = buffer.find(b"\xff\xd9", a + 2)          # end of JPEG
+                    if b == -1:
+                        buffer = buffer[a:]
+                        break
+                    newest, buffer = buffer[a:b + 2], buffer[b + 2:]
+                if newest is not None:
+                    image = _decode_jpeg_bgr(newest)
+                    if image is not None:
+                        with self.lock:
+                            self.frame = image
+        except Exception:
+            pass        # closed by stopStream, or the server ended the stream
+        finally:
+            self.streaming = False
+            self._response.close()
 
     def stopStream(self):
-        if self.streaming:
-            self.streaming = False
-            self.thread.join()
+        if self.thread is None:
+            return
+        self.streaming = False
+        try:
+            self._response.close()      # unblocks the read in the thread
+        except Exception:
+            pass
+        self.thread.join(timeout=self.read_timeout + 1)
+        self.thread = None
 
     def getFrame(self) -> np.ndarray:
-        # Retrieve the most recent frame
+        """The newest frame (BGR), or None before the first one."""
         with self.lock:
-            if self.frame is not None:
-                return self.frame.copy()  # Return a copy to avoid race conditions
-            else:
-                return None
-
-if __name__ == "__main__":
-    # Example usage with FastAPI
-    stream_url = "https://localhost:8001/RecordingController/video_feeder"
-    mjpeg_receiver = MJPEGStreamReceiver(stream_url)
-    mjpeg_receiver.startStream()
-    time.sleep(1)
-    frame = mjpeg_receiver.getFrame()
-    mjpeg_receiver.stopStream()
-
+            return None if self.frame is None else self.frame.copy()
 
 
 class recordingManager(object):
     
     def __init__(self, parent):
         self.parent = parent
-        self.videoStream = MJPEGStreamReceiver(f"{self.parent.base_uri}/RecordingController/video_feeder")    
+        self.videoStream = None
         
     def snapNumpyToFastAPI(self, resizeFactor=1):        
         url = f"{self.parent.base_uri}/RecordingController/snapNumpyToFastAPI"
@@ -103,23 +140,33 @@ class recordingManager(object):
         else:
             raise ValueError("Unexpected response content-type. Expected 'image/png'.")
         
-    def startVideoStream(self):
-        '''
-        Start pulling frames from the MJPEG stream
-        '''
+    def _videoUrl(self, detector_name=None):
+        """LiveViewController/mjpeg_stream on current servers; RecordingController/
+        video_feeder, which it replaced, on old ones."""
+        old = "video_feeder" in endpoints_by_controller(
+            getattr(self.parent, "_openapi", None)).get("RecordingController", ())
+        if old:
+            return f"{self.parent.base_uri}/RecordingController/video_feeder"
+        url = f"{self.parent.base_uri}/LiveViewController/mjpeg_stream?startStream=true"
+        return url + (f"&detectorName={detector_name}" if detector_name else "")
+
+    def startVideoStream(self, detector_name=None):
+        """Start reading the camera's MJPEG stream in the background; `getVideoFrame()`
+        returns the newest frame. Fails while the camera streams to the browser in
+        another format (use `client.socketClient.latest_frame()` then)."""
+        if self.videoStream is not None and self.videoStream.streaming:
+            return
+        self.videoStream = MJPEGStreamReceiver(self._videoUrl(detector_name))
         self.videoStream.startStream()
-        
+
     def stopVideoStream(self):
-        '''
-        Stop pulling frames from the MJPEG stream
-        '''
-        self.videoStream.stopStream()
-        
+        """Stop reading the MJPEG stream."""
+        if self.videoStream is not None:
+            self.videoStream.stopStream()
+
     def getVideoFrame(self):
-        '''
-        Get the most recent frame from the MJPEG stream
-        '''
-        return self.videoStream.getFrame()
+        """The newest frame of the MJPEG stream (BGR uint8 array), or None."""
+        return None if self.videoStream is None else self.videoStream.getFrame()
     
     def startRecording(self, save_format=None):
         """Start recording with optional save format"""

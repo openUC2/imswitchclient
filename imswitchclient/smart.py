@@ -22,8 +22,13 @@ ImSwitch's user frame.
 import json
 import time
 
-import cv2
 import numpy as np
+
+try:
+    import cv2
+except ImportError as e:        # OpenCV is an optional dependency of imswitchclient
+    raise ImportError("imswitchclient.smart needs OpenCV: pip install 'imswitchclient[smart]' "
+                      "(or opencv-python / opencv-python-headless)") from e
 
 
 # --------------------------------------------------------------------------- #
