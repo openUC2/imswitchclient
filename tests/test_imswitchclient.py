@@ -187,6 +187,30 @@ class TestSettings(unittest.TestCase):
                          ("POST", {"detectorName": "Toupcam", "name": "target_temperature",
                                    "value": -30}))
 
+    def test_camera_temperature_from_andor_parameters(self):
+        client, rec = make_client()
+        rec.answers["SettingsController/getCameraStatus"] = {"parameters": {
+            "temperature": {"value": -60.03}, "target_temperature": {"value": -60},
+            "cooler": {"value": True}, "fan_mode": {"value": "full"}}}
+        t = client.settingsManager.getCameraTemperature("Andor")
+        self.assertEqual((t["temperature"], t["target"], t["tecOn"], t["fanSpeed"]),
+                         (-60.03, -60, True, "full"))
+
+    def test_roi_as_the_server_expects_it(self):
+        client, rec = make_client()
+        client.settingsManager.setDetectorROI("Cam", 100, 40, 200, 120)
+        self.assertEqual(rec.last("SettingsController/setDetectorROI")[2],
+                         {"detectorName": "Cam", "frameStart": [100, 40], "shape": [200, 120]})
+        client.settingsManager.setDetectorROI("Cam", full_frame=True)
+        self.assertEqual(rec.last("SettingsController/setDetectorROI")[2],
+                         {"detectorName": "Cam", "fullFrame": "true"})
+        # servers before frameStart/shape took x, y, w, h
+        client._openapi = {"paths": {"/api/SettingsController/setDetectorROI": {"get": {
+            "parameters": [{"name": n} for n in ("detectorName", "x", "y", "w", "h")]}}}}
+        client.settingsManager.setDetectorROI("Cam", 1, 2, 3, 4)
+        self.assertEqual(rec.last("SettingsController/setDetectorROI")[2],
+                         {"detectorName": "Cam", "x": 1, "y": 2, "w": 3, "h": 4})
+
     def test_detector_mode(self):
         client, rec = make_client()
         client.settingsManager.setDetectorMode("Toupcam", is_auto=False)
