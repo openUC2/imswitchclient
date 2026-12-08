@@ -26,7 +26,8 @@ from .liveViewManager import liveViewManager
 from .autofocusManager import autofocusManager
 from .aufgabenManager import aufgabenManager
 from .socketClient import socketClient
-from .api import Api
+from .api import Api, endpoints_by_controller as _endpoints_by_controller
+from .summary import summarize
 
 DEFAULT_ROUTE = "/imswitch/api"
 DEFAULT_PORT = 8001
@@ -167,16 +168,6 @@ def connect(url=None, timeout=CONNECT_TIMEOUT, **kwargs):
                                   url=url, tried=tried)
 
 
-def _endpoints_by_controller(spec):
-    """{controller: {function, ...}} from the server's OpenAPI description."""
-    out = {}
-    for path in (spec or {}).get("paths", {}):
-        parts = path.strip("/").split("/")
-        if len(parts) >= 3 and parts[0] == "api":
-            out.setdefault(parts[1], set()).add(parts[2])
-    return out
-
-
 def parseBaseUrl(url, defaultRoute=DEFAULT_ROUTE):
     """Split a base URL into (host, port, isHttps, route).
 
@@ -301,6 +292,12 @@ class ImSwitchClient(object):
 
     def __repr__(self):
         return f"<ImSwitchClient {self.base_uri}>"
+
+    def summary(self):
+        """What this microscope has and is doing: cameras with exposure and gain, light
+        sources, stage positions, objective, live view, running jobs and macros.
+        Prints as a short overview; it is also a dict of what was read."""
+        return summarize(self)
 
     @property
     def api(self):

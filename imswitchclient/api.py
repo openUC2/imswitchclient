@@ -30,6 +30,16 @@ _STREAMING = ("multipart/x-mixed-replace", "text/event-stream")
 # --------------------------------------------------------------------------- #
 # reading the OpenAPI description                                               #
 # --------------------------------------------------------------------------- #
+def endpoints_by_controller(spec):
+    """{controller: {function, ...}} from the server's OpenAPI description."""
+    out = {}
+    for path in (spec or {}).get("paths", {}):
+        parts = path.strip("/").split("/")
+        if len(parts) >= 3 and parts[0] == "api":
+            out.setdefault(parts[1], set()).add(parts[2])
+    return out
+
+
 def _resolve(spec, schema):
     """`schema` with its $ref followed."""
     for _ in range(10):
