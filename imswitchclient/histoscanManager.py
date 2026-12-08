@@ -4,11 +4,11 @@ import io
 import json
 
 class histoscanManager(object):
-    
-    '''
-    http://localhost:8001/HistoScanController/startHistoScanTileBasedByParameters?numberTilesX=2&numberTilesY=2&stepSizeX=100&stepSizeY=100&nTimes=1&tPeriod=1&initPosX=0&initPosY=0
-    http://localhost:8001/HistoScanController/startStageMapping
-    http://localhost:8001/HistoScanController/stopHistoScan
+    '''HistoScanController of older ImSwitch versions.
+
+    Removed from ImSwitch: on current servers every call here fails with a 404 that
+    says so. Tile scans are ExperimentController (client.experimentController) or
+    Aufgaben jobs (client.aufgabenManager) now.
     '''
     
     def __init__(self, parent):
