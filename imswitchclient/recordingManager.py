@@ -93,9 +93,8 @@ class recordingManager(object):
         url = f"{self.parent.base_uri}/RecordingController/snapNumpyToFastAPI"
         headers = {'accept': 'application/json'}
         payload ={'resizeFactor':resizeFactor}
-        # we do not use parent's get function here
-        response = requests.get(url, params=payload, headers=headers, verify=False)
-        response.raise_for_status()
+        # an image, not JSON: the parent's session, but not its JSON decoding
+        response = self.parent.request("GET", url, params=payload, headers=headers)
         content_type = response.headers.get('content-type')
         if content_type == 'image/png':
             image_data = response.content
@@ -235,8 +234,7 @@ class recordingManager(object):
     def downloadFile(self, relative_file_path, target_path=None, timeout=300):
         """Download a file from the server's data folder; returns the bytes,
         or `target_path` after writing them there."""
-        response = requests.get(self.dataUrl(relative_file_path), verify=False, timeout=timeout)
-        response.raise_for_status()
+        response = self.parent.request("GET", self.dataUrl(relative_file_path), timeout=timeout)
         if target_path is None:
             return response.content
         with open(target_path, 'wb') as f:

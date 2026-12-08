@@ -24,15 +24,17 @@ from collections.abc import Mapping
 
 import requests
 
+from .errors import ImSwitchError, server_detail
+
 ACTIVE_STATES = ("running", "paused")
 
 
-class AufgabenError(RuntimeError):
-    """The server refused a job or macro, or the run did not finish."""
+class AufgabenError(ImSwitchError, RuntimeError):
+    """The server refused a job or macro, or the run did not finish.
 
-    def __init__(self, message, status=None):
-        super().__init__(message)
-        self.status = status
+    An `ImSwitchError` (so `status`, `detail` and `endpoint` are set for a refusal) and,
+    as before, a `RuntimeError`.
+    """
 
 
 # --------------------------------------------------------------------------- #
@@ -441,13 +443,9 @@ class aufgabenManager(object):
 def _server_error(e):
     """AufgabenError with the server's `detail` (FastAPI) instead of a bare status code."""
     response = getattr(e, "response", None)
-    detail = None
-    if response is not None:
-        try:
-            detail = response.json().get("detail")
-        except ValueError:
-            detail = response.text
-    code = response.status_code if response is not None else "?"
-    if not isinstance(detail, str) and detail is not None:
-        detail = json.dumps(detail)
-    return AufgabenError(f"HTTP {code}: {detail or e}")
+    detail = getattr(e, "detail", None)
+    if detail is None and response is not None:
+        detail = server_detail(response)
+    code = response.status_code if response is not None else getattr(e, "status", None)
+    return AufgabenError(f"HTTP {code or '?'}: {detail or e}", status=code, detail=detail,
+                         endpoint=getattr(e, "endpoint", None), response=response)

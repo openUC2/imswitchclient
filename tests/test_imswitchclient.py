@@ -55,6 +55,18 @@ class Recorder:
         return next(c for c in reversed(self.calls) if c[1] == endpoint)
 
 
+_ORIGINAL = {"get_json": mod.ImSwitchClient.get_json,
+             "post_json": mod.ImSwitchClient.post_json,
+             "socketClient": mod.socketClient}
+
+
+def tearDownModule():
+    """Give the other test modules the real HTTP layer back."""
+    mod.ImSwitchClient.get_json = _ORIGINAL["get_json"]
+    mod.ImSwitchClient.post_json = _ORIGINAL["post_json"]
+    mod.socketClient = _ORIGINAL["socketClient"]
+
+
 def make_client():
     rec = Recorder()
     rec.answers["PositionerController/getPositionerNames"] = ["ESP32Stage"]
