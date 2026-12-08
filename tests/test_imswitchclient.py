@@ -258,5 +258,91 @@ class TestLiveView(unittest.TestCase):
         self.assertEqual(body, {"jpeg_quality": 50})
 
 
+TURRET = {
+    "name": "Shutter_turret", "title": "Shutter turret", "description": "3-slot turret",
+    "parameters": {
+        "position": {"type": "choice", "default": "shut", "choices": ["open", "beta", "shut"],
+                     "title": "Slot"},
+        "home_s": {"type": "number", "default": 2, "minimum": 0.1, "maximum": 10.0, "unit": "s"},
+        "drive": {"type": "number", "default": 1023, "minimum": 0.0, "ui": "hidden"},
+    },
+}
+
+
+class TestAufgaben(unittest.TestCase):
+    RUN = "AufgabenController/runAufgabenMacro"
+    STATUS = "AufgabenController/getAufgabenStatus"
+
+    def client(self, states=("running", "finished")):
+        client, rec = make_client()
+        rec.answers["AufgabenController/listAufgabenMacros"] = [TURRET]
+        rec.answers[self.RUN] = {"run_id": "r1", "folder": None}
+        states = iter(states)
+        rec.answers[self.STATUS] = lambda p: {"run_id": "r1", "job": "Shutter turret",
+                                              "state": next(states), "message": "pin error"}
+        return client, rec
+
+    def test_macro_object_runs_with_defaults_and_waits(self):
+        client, rec = self.client()
+        macros = client.aufgabenManager.macros
+        self.assertIn("Shutter_turret", dir(macros))
+        status = macros.Shutter_turret(position="beta", poll=0)
+        self.assertEqual(status["state"], "finished")
+        method, _, _, body = rec.last(self.RUN)
+        self.assertEqual(method, "POST")
+        self.assertEqual(body, {"name": "Shutter_turret", "parameters": {"position": "beta"},
+                                "confirmed": False})
+        self.assertEqual(rec.endpoints().count(self.STATUS), 2)
+
+    def test_bad_values_fail_before_anything_is_sent(self):
+        client, rec = self.client()
+        for bad in ({"position": "closed"}, {"home_s": 60}, {"slot": "shut"}):
+            with self.assertRaises(ValueError):
+                client.aufgabenManager.runMacro("Shutter_turret", **bad)
+        self.assertNotIn(self.RUN, rec.endpoints())
+        with self.assertRaises(KeyError):
+            client.aufgabenManager.getMacro("Shutter")
+
+    def test_failed_run_raises_with_the_server_message(self):
+        from imswitchclient.aufgabenManager import AufgabenError
+        client, _ = self.client(states=("running", "failed"))
+        with self.assertRaises(AufgabenError) as ctx:
+            client.aufgabenManager.runMacro("Shutter_turret", poll=0)
+        self.assertIn("pin error", str(ctx.exception))
+
+    def test_no_wait_returns_the_run_id(self):
+        client, rec = self.client()
+        started = client.aufgabenManager.runMacro("Shutter_turret", wait=False)
+        self.assertEqual(started["run_id"], "r1")
+        self.assertNotIn(self.STATUS, rec.endpoints())
+
+    def test_help_and_curl(self):
+        client, _ = self.client()
+        macro = client.aufgabenManager.getMacro("Shutter_turret")
+        self.assertEqual(macro.signature(), "Shutter_turret(position='shut', home_s=2)")
+        self.assertIn("one of ['open', 'beta', 'shut']", macro.help())
+        self.assertIn("[advanced]", macro.help())
+        curl = macro.curl(position="open")
+        self.assertIn("http://pi:80/imswitch/api/AufgabenController/runAufgabenMacro", curl)
+        self.assertIn('"parameters": {"position": "open"}', curl)   # timing stays the macro's
+
+    def test_describe_task(self):
+        client, rec = make_client()
+        rec.answers["AufgabenController/getAufgabenCatalog"] = [{
+            "id": "set_illumination", "kind": "task", "category": "Illumination",
+            "title": "Set illumination", "available": True,
+            "flags": {"emits_light": True, "moves_z": False},
+            "schema": {"required": ["source"], "properties": {
+                "source": {"type": "string", "enum": ["LASER1", "LED"]},
+                "intensity": {"anyOf": [{"type": "number"}, {"type": "null"}], "default": None},
+            }}}]
+        self.assertEqual(client.aufgabenManager.listTasks("illumination")[0]["parameters"],
+                         ["source", "intensity"])
+        text = client.aufgabenManager.describeTask("set_illumination")
+        self.assertIn("source: string, required  one of ['LASER1', 'LED']", text)
+        self.assertIn("intensity: number = None", text)
+        self.assertIn("emits_light", text)
+
+
 if __name__ == "__main__":
     unittest.main()

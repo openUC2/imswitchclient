@@ -17,6 +17,7 @@ from .communicationManager import communicationManager
 from .uc2ConfigManager import uc2ConfigManager
 from .liveViewManager import liveViewManager
 from .autofocusManager import autofocusManager
+from .aufgabenManager import aufgabenManager
 from .socketClient import socketClient
 
 DEFAULT_ROUTE = "/imswitch/api"
@@ -92,6 +93,7 @@ class ImSwitchClient(object):
         self.uc2ConfigManager = uc2ConfigManager(self)
         self.liveViewManager = liveViewManager(self)
         self.autofocusManager = autofocusManager(self)
+        self.aufgabenManager = aufgabenManager(self)
 
         # initialize Socket.IO client
         try:

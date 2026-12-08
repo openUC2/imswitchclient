@@ -201,6 +201,30 @@ The recording manager supports multiple save formats:
 - `autoFocusAndWait(rangez, resolutionz, ...)` - Server-side Z scan around the current focus,
   waits for the result. `autoFocus`, `getAutofocusStatus`, `stopAutofocus` for manual control.
 
+### Aufgaben Manager (jobs and macros)
+Macros are Aufgaben jobs saved with `metadata.macro` (the buttons under "Macros" in the Live
+View). Each one is a callable object that knows its parameters:
+
+```python
+aufgaben = client.aufgabenManager
+aufgaben.macros                                   # one line per macro: name(parameters=defaults)
+print(aufgaben.macros.Shutter_turret)             # description, units, choices, ranges
+aufgaben.macros.Shutter_turret(position="shut")   # run it and wait until it ended
+aufgaben.runMacro("Shutter_turret", position="beta", wait=False)   # by name, returns the run id
+print(aufgaben.macros.Shutter_turret.curl(position="open"))       # the same as a cURL command
+```
+
+Values are checked against the macro's parameters before anything is sent. A refusal (another
+job running, ask-first steps without `confirmed=True`) or a failed run raises `AufgabenError`
+with the server's reason; `timeout` aborts the run and raises `TimeoutError`.
+
+- `listTasks(category=None)` / `describeTask(id)` - The steps a job is built from, with
+  their parameters, units, choices and flags (moves Z, emits light, ...).
+- `listJobs()`, `getJob(name)`, `saveJob(job)`, `deleteJob(name)`, `validateJob(job)`
+- `startJob(job_or_name, wait=False, **values)`, `getStatus()`, `waitForRun(run_id)`,
+  `pause()`, `resume()`, `finish()`, `abort(force)`, `answerQuestion(text)`, `listRuns()`
+- `listMacroTemplates()` - Bundled example macros to copy (autofocus, shutter, ...).
+
 ### View Manager
 - `setLiveViewActive(active)` - Enable/disable live view.
 - `setLiveViewCrosshairVisible(visible)` - Show/hide crosshair in live view.
