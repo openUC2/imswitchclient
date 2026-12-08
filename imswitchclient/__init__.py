@@ -10,4 +10,4 @@ from .errors import ImSwitchConnectionError, ImSwitchError  # noqa: F401
 
 __author__ = """Benedict Diederich"""
 __email__ = 'benedictdied@gmail.com'
-__version__ = '0.2.0'
+__version__ = '0.3.0'
