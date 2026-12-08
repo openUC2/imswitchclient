@@ -168,18 +168,19 @@ class recordingManager(object):
         """The newest frame of the MJPEG stream (BGR uint8 array), or None."""
         return None if self.videoStream is None else self.videoStream.getFrame()
     
-    def startRecording(self, save_format=None):
-        """Start recording with optional save format"""
+    def startRecording(self, save_format=None, file_name=None):
+        """Start recording the camera stream until `stopRecording()`.
+
+        `save_format` is a `SaveFormat` (or its number); `file_name` is appended to
+        the generated file name. The file goes to the server's recordings folder.
+        """
         url = f"{self.parent.base_uri}/RecordingController/startRecording"
-        headers = {'accept': 'application/json'}
         payload = {}
         if save_format is not None:
-            if isinstance(save_format, SaveFormat):
-                payload['saveFormat'] = save_format.value
-            else:
-                payload['saveFormat'] = save_format
-        response = self.parent.get_json(url, payload=payload, headers=headers)
-        return response
+            payload['mSaveFormat'] = _formatValue(save_format)
+        if file_name is not None:
+            payload['fileName'] = file_name
+        return self.parent.get_json(url, payload=payload)
     
     def stopRecording(self):
         """Stop current recording"""

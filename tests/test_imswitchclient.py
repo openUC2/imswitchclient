@@ -261,6 +261,12 @@ class TestRecording(unittest.TestCase):
         self.assertEqual(int(image[2, 3]), 11)
         self.assertIsNone(mod.recordingManager.previewToNumpy({}))
 
+    def test_start_recording_sends_the_servers_argument_names(self):
+        client, rec = make_client()
+        client.recordingManager.startRecording(SaveFormat.OME_ZARR, file_name="run1")
+        self.assertEqual(rec.last("RecordingController/startRecording")[2],
+                         {"mSaveFormat": SaveFormat.OME_ZARR.value, "fileName": "run1"})
+
     def test_data_url(self):
         client, _ = make_client()
         self.assertEqual(client.recordingManager.dataUrl("/recordings/2026/a.tif"),
