@@ -6,8 +6,10 @@ import re
 
 from setuptools import setup, find_packages
 
+# The release workflow rewrites the version line of the package by find-and-replace (it
+# matches that line's text in every file, so this pattern must not contain it literally).
 with open('imswitchclient/__init__.py') as f:
-    version = re.search(r"^__version__ = ['\"]([^'\"]+)['\"]", f.read(), re.M).group(1)
+    version = re.search(r"^__version__\s*=\s*['\"]([^'\"]+)['\"]", f.read(), re.M).group(1)
 
 requirements = ["requests", "Pillow", "numpy", "python-socketio", "msgpack"]
 
