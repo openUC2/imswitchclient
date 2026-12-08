@@ -41,6 +41,131 @@ def _timeouts(timeout):
     return (min(CONNECT_TIMEOUT, timeout), timeout)
 
 
+# Where ImSwitch usually answers, tried in this order by `connect` and named in the
+# error when an address does not answer: Docker on a Raspberry Pi (Caddy, port 80),
+# ImSwitch started on a computer (port 8001, http or https), https behind a proxy.
+CANDIDATES = (("http", 80), ("http", 8001), ("https", 8001), ("https", 443))
+PROBE_TIMEOUT = 2.0
+
+
+def _base(isHttps, host, port, route=DEFAULT_ROUTE):
+    return f"{'https' if isHttps else 'http'}://{host}:{port}{route}"
+
+
+def _why(exc, timeout=CONNECT_TIMEOUT):
+    """(kind, reason) of a failed connection, in words."""
+    text = str(exc)
+    if isinstance(exc, requests.exceptions.SSLError):
+        return "ssl", "the https handshake failed (does it serve plain http?)"
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return "timeout", (f"no answer within {timeout:g} s (is the microscope switched on, "
+                           f"and this computer in its network or VPN?)")
+    if isinstance(exc, requests.exceptions.ReadTimeout):
+        return "slow", "it connected, but did not answer in time"
+    if isinstance(exc, ImSwitchError):
+        return "not_imswitch", (f"something answers (HTTP {exc.status}), but ImSwitch's API "
+                                f"is not at this path")
+    if isinstance(exc, ValueError):
+        return "not_imswitch", "something answers, but ImSwitch's API is not at this path"
+    if any(k in text for k in ("NameResolution", "Name or service not known", "getaddrinfo",
+                               "nodename nor servname", "No address associated")):
+        return "dns", "the host name is not known (a typo, or a name of another network?)"
+    if "refused" in text.lower():
+        return "refused", "connection refused: nothing listens on this port"
+    if "RemoteDisconnected" in text or "Connection aborted" in text or "reset" in text.lower():
+        return "closed", "the server closed the connection (does it expect https?)"
+    return "error", text if len(text) < 200 else text[:200] + " ..."
+
+
+def _probe(base_uri, timeout=PROBE_TIMEOUT):
+    """(True, OpenAPI description) if ImSwitch answers at `base_uri`, else (False, (kind, reason))."""
+    root = base_uri[:-4] if base_uri.endswith("/api") else base_uri
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", InsecureRequestWarning)
+        try:
+            r = requests.get(root + "/openapi.json", timeout=(timeout, 30), verify=False)
+        except requests.RequestException as e:
+            return False, _why(e, timeout)
+    if r.status_code != 200:
+        return False, ("not_imswitch", f"something answers (HTTP {r.status_code}), but "
+                                       f"ImSwitch's API is not at this path")
+    try:
+        spec = r.json()
+    except ValueError:
+        spec = None
+    if not (isinstance(spec, dict) and "paths" in spec):
+        return False, ("not_imswitch", "something answers, but ImSwitch's API is not at this path")
+    return True, spec
+
+
+def _candidates(url):
+    """Base URIs to try for `url`: the address as given first, then the usual places."""
+    bare = "://" not in url and "/" not in url and ":" not in url
+    if bare:
+        host, tried = url, []
+    else:
+        host, port, isHttps, route = parseBaseUrl(url)
+        tried = [_base(isHttps, host, port, route), _base(isHttps, host, port)]
+    tried += [_base(scheme == "https", host, port) for scheme, port in CANDIDATES]
+    return list(dict.fromkeys(tried))
+
+
+def _find(candidates, timeout=PROBE_TIMEOUT, stop_early=True):
+    """(base_uri, spec, tried) of the first candidate where ImSwitch answers.
+
+    `tried` is [(base_uri, reason)] of those that did not. A host that does not answer
+    at all (timeout, unknown name) is not asked on its other ports.
+    """
+    tried = []
+    for base_uri in candidates:
+        ok, result = _probe(base_uri, timeout)
+        if ok:
+            return base_uri, result, tried
+        kind, reason = result
+        tried.append((base_uri, reason))
+        if stop_early and kind in ("timeout", "dns"):
+            break
+    return None, None, tried
+
+
+_ADDRESS_HELP = ("Use the address you open ImSwitch with in the browser, e.g. "
+                 "imswitchclient.connect(\"http://192.168.1.42\") for a Raspberry Pi (port 80), "
+                 "or \"http://localhost:8001\" for ImSwitch started on this computer.")
+
+
+def connect(url=None, timeout=CONNECT_TIMEOUT, **kwargs):
+    """Connect to ImSwitch, finding its port and path if `url` leaves them out.
+
+    `url` is what you open ImSwitch with in the browser; a bare host name or IP is
+    enough::
+
+        client = imswitchclient.connect("192.168.1.42")       # tries :80, :8001, https
+        client = imswitchclient.connect("http://192.168.1.42")
+        client = imswitchclient.connect("https://localhost:8001/imswitch/api")
+        client = imswitchclient.connect()                      # $IMSWITCH_API_URL, else localhost
+
+    The address as given is tried first, then the usual places (port 80 behind Docker
+    on a Raspberry Pi, 8001 for ImSwitch started on a computer, http and https).
+    Raises `ImSwitchConnectionError` listing what each address answered. Other
+    keyword arguments go to `ImSwitchClient` (e.g. `socket_port`).
+    """
+    url = url or os.environ.get("IMSWITCH_API_URL") or "localhost"
+    candidates = _candidates(url)
+    first = candidates[0]
+    ok, result = _probe(first, timeout)
+    if ok:
+        return ImSwitchClient(first, _openapi=result, **kwargs)
+    kind, reason = result
+    found, spec, tried = (None, None, []) if kind in ("timeout", "dns") else _find(candidates[1:])
+    tried = [(first, reason)] + tried
+    if found:
+        logging.info(f"ImSwitch answers at {found} ({first}: {reason})")
+        return ImSwitchClient(found, _openapi=spec, **kwargs)
+    lines = "\n".join(f"  {uri}: {why}" for uri, why in tried)
+    raise ImSwitchConnectionError(f"No ImSwitch found for {url!r}. Tried:\n{lines}\n{_ADDRESS_HELP}",
+                                  url=url, tried=tried)
+
+
 def _endpoints_by_controller(spec):
     """{controller: {function, ...}} from the server's OpenAPI description."""
     out = {}
@@ -71,7 +196,8 @@ def parseBaseUrl(url, defaultRoute=DEFAULT_ROUTE):
 
 
 class ImSwitchClient(object):
-    def __init__(self, host=None, isHttps=None, port=None, route=None, socket_port=None):
+    def __init__(self, host=None, isHttps=None, port=None, route=None, socket_port=None,
+                 _openapi=None):
         """Connect to an ImSwitch server.
 
         `host` may be a full URL, which is the least error-prone way to reach a
@@ -87,6 +213,11 @@ class ImSwitchClient(object):
         `port` and `route` arguments always win over what the URL says.
         `socket_port` defaults to the API port - set it when Socket.IO is not
         proxied on the same port.
+
+        This connects to exactly the address given. `imswitchclient.connect(url)`
+        also finds the port and path, and is the easier start. If nothing answers,
+        `ImSwitchConnectionError` says why, and where ImSwitch does answer if it is
+        on another port of the same host.
         """
         url = host if (host and "://" in host) else None
         if url is None and host is None:
@@ -110,7 +241,7 @@ class ImSwitchClient(object):
             warnings.filterwarnings(
                 "ignore", category=InsecureRequestWarning,
                 message=f"Unverified HTTPS request is being made to host '{re.escape(self.host)}'")
-        self._openapi = self.get_json(self.base_swagger_uri)
+        self._openapi = _openapi if _openapi is not None else self._check_server()
 
         logging.info(f"Connecting to microscope at {self.base_uri}")
         
@@ -141,6 +272,35 @@ class ImSwitchClient(object):
             logging.error(f"Failed to connect Socket.IO client: {e}")
             self.socketClient = None
         
+    def _check_server(self):
+        """The server's OpenAPI description; ImSwitchConnectionError if ImSwitch does not answer."""
+        try:
+            spec = self.get_json(self.base_swagger_uri)
+        except ImSwitchConnectionError:
+            raise
+        except (requests.RequestException, ValueError) as e:
+            kind, reason = _why(e)
+            spec, error = None, (kind, reason)
+        else:
+            if spec is None or (isinstance(spec, dict) and "paths" in spec):
+                return spec
+            error = ("not_imswitch", "something answers, but ImSwitch's API is not at this path")
+        kind, reason = error
+        found = None
+        if kind not in ("timeout", "dns"):
+            others = [c for c in _candidates(_base(self.isHttps, self.host, self.port, self.route))
+                      if c != self.base_uri]
+            found, _, _ = _find(others)
+        message = f"Cannot reach ImSwitch at {self.base_uri}: {reason}."
+        message += (f"\nImSwitch answers at {found}: connect with that address, or use "
+                    f"imswitchclient.connect({self.host!r}), which finds it."
+                    if found else f"\n{_ADDRESS_HELP}")
+        raise ImSwitchConnectionError(message, url=self.base_uri,
+                                      tried=[(self.base_uri, reason)], found=found) from None
+
+    def __repr__(self):
+        return f"<ImSwitchClient {self.base_uri}>"
+
     @property
     def base_uri(self):
         scheme = "https" if self.isHttps else "http"
@@ -170,7 +330,9 @@ class ImSwitchClient(object):
         if status != 404 or not index or "/" in function:
             return None
         if controller not in index:
-            close = difflib.get_close_matches(controller, list(index), n=3)
+            stem = {c.replace("Controller", ""): c for c in index}
+            close = [stem[c] for c in difflib.get_close_matches(
+                controller.replace("Controller", ""), list(stem), n=3, cutoff=0.7)]
             return (f"This ImSwitch has no {controller}: it is not loaded in this microscope's "
                     f"setup, or not part of this ImSwitch version."
                     + (f" Similar: {', '.join(close)}." if close else ""))
