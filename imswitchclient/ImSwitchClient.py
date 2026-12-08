@@ -26,6 +26,7 @@ from .liveViewManager import liveViewManager
 from .autofocusManager import autofocusManager
 from .aufgabenManager import aufgabenManager
 from .socketClient import socketClient
+from .api import Api
 
 DEFAULT_ROUTE = "/imswitch/api"
 DEFAULT_PORT = 8001
@@ -300,6 +301,18 @@ class ImSwitchClient(object):
 
     def __repr__(self):
         return f"<ImSwitchClient {self.base_uri}>"
+
+    @property
+    def api(self):
+        """Every function of this ImSwitch, built from the API description it serves:
+        ``client.api.PositionerController.movePositioner(axis="X", dist=100)``.
+        Print `client.api` for the controllers, `client.api.search("text")` to find a
+        function, `help(...)` on one for its documentation."""
+        if getattr(self, "_api", None) is None:
+            if not getattr(self, "_openapi", None):
+                self._openapi = self.get_json(self.base_swagger_uri)
+            self._api = Api(self, self._openapi)
+        return self._api
 
     @property
     def base_uri(self):
