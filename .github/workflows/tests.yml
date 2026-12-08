@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[test]"
+      - run: pip install -e ".[test]" nbclient nbformat ipykernel
       - name: Start a simulated ImSwitch
         run: |
           mkdir -p sim/config sim/data

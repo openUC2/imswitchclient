@@ -53,6 +53,16 @@ def test_examples_run(page, client):
                                  f"-> {type(e).__name__}: {e}") from e
 
 
+def test_getting_started_notebook_runs(monkeypatch):
+    nbformat = pytest.importorskip("nbformat")
+    nbclient = pytest.importorskip("nbclient")
+    monkeypatch.setenv("IMSWITCH_API_URL", URL)       # the notebook connects with None
+    monkeypatch.setenv("PYTHONPATH", os.path.abspath(ROOT) + os.pathsep
+                       + os.environ.get("PYTHONPATH", ""))
+    notebook = nbformat.read(os.path.join(ROOT, "examples", "getting_started.ipynb"), as_version=4)
+    nbclient.NotebookClient(notebook, timeout=180, kernel_name="python3").execute()
+
+
 def test_managers_call_endpoints_the_server_has(client):
     """Each '<Controller>/<function>' in the managers' code exists on the server
     (if the server has that controller at all, as setups differ)."""
