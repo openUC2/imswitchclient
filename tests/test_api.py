@@ -95,6 +95,7 @@ def test_images_paths_and_general_functions(server):
     image = api.RecordingController.snapNumpyToFastAPI()
     assert image.shape == (3, 4) and image[2, 3] == 11
     assert api.FileManager.download(path="a/b.tif") == "file"
+    assert "download" in dir(api.FileManager)           # not shadowed by /api/FileManager
     assert api.version() == {"version": "v2.1"}
 
 

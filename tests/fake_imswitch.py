@@ -80,6 +80,7 @@ SPEC = {
             "description": "Save a job under its name.",
             "requestBody": {"required": True, "content": {"application/json": {"schema": {
                 "type": "object", "additionalProperties": True, "title": "Job"}}}}}},
+        "/api/FileManager": _get("List the data folder."),
         "/api/FileManager/download/{path}": {"get": {
             "description": "Download a file.",
             "parameters": [{"name": "path", "in": "path", "required": True, "schema": _STR}]}},

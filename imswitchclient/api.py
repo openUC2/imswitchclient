@@ -297,7 +297,9 @@ class Api:
         self._controllers = {
             name: Controller(name, {f: _make_function(self, name, f, ep) for f, ep in fns.items()})
             for name, fns in sorted(grouped.items())}
-        self._general = {f: _make_function(self, None, f, ep) for f, ep in sorted(general.items())}
+        # a controller's root path (/api/FileManager) is not a function of its own
+        self._general = {f: _make_function(self, None, f, ep) for f, ep in sorted(general.items())
+                         if f not in grouped}
         for name, obj in list(self._controllers.items()) + list(self._general.items()):
             if name.isidentifier() and not hasattr(Api, name):
                 setattr(self, name, obj)
