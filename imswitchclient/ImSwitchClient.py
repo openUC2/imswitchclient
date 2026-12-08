@@ -255,15 +255,56 @@ class ImSwitchClient(object):
         self.autofocusManager = autofocusManager(self)
         self.aufgabenManager = aufgabenManager(self)
 
-        # initialize Socket.IO client
+        # Socket.IO (image updates) is opened on first use of `socketClient`
+        self._socket_port = socket_port
+        self._socket = None
+        self._socket_error = None
+
+    # -- Socket.IO --------------------------------------------------------------
+    @property
+    def socketClient(self):
+        """Socket.IO connection for image updates, opened on first use; None if it
+        could not connect (`connectSocket()` tries again). Keeps the last 100 image
+        messages in `.images`."""
+        if self._socket is None and self._socket_error is None:
+            self.connectSocket()
+        return self._socket
+
+    @socketClient.setter
+    def socketClient(self, value):
+        self._socket, self._socket_error = value, None
+
+    def connectSocket(self):
+        """Open (again) the Socket.IO connection; returns it, or None if it failed."""
         try:
-            self.socketClient = socketClient(host=self.host,
-                                             port=socket_port or self.port,
-                                             isHttps=self.isHttps)
+            self._socket = socketClient(host=self.host, port=self._socket_port or self.port,
+                                        isHttps=self.isHttps)
+            self._socket_error = None
         except Exception as e:
-            logging.error(f"Failed to connect Socket.IO client: {e}")
-            self.socketClient = None
-        
+            logging.warning(f"Socket.IO connection to {self.host} failed: {e}")
+            self._socket, self._socket_error = None, e
+        return self._socket
+
+    def close(self):
+        """Close the connections to the server (HTTP session, Socket.IO, video stream)."""
+        if self._socket is not None:
+            try:
+                self._socket.disconnect()
+            except Exception:
+                pass
+            self._socket = None
+        try:
+            self.recordingManager.stopVideoStream()
+        except Exception:
+            pass
+        self.session.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
     def _check_server(self):
         """The server's OpenAPI description; ImSwitchConnectionError if ImSwitch does not answer."""
         try:

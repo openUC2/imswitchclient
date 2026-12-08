@@ -89,5 +89,58 @@ def test_unknown_host_fails_fast_without_probing():
     assert len(info.value.tried) == 1
 
 
+def test_connecting_asks_for_nothing_else(server):
+    client = mod.ImSwitchClient(server.url)
+    assert server.calls == []                   # only the API description was read
+    assert client.positionersManager.allStageNames == ["Stage"]   # asked on first use
+    assert client.positionersManager.allStageNames == ["Stage"]
+    assert [c[1] for c in server.calls] == ["PositionerController/getPositionerNames"]
+
+
+def test_socket_opens_on_first_use_and_keeps_the_newest_images(server, monkeypatch):
+    import types
+    import imswitchclient.socketClient as socket_module
+
+    class FakeSio:
+        connected = True
+
+        def __init__(self, **kwargs):
+            self.handlers = {}
+
+        def on(self, name, handler):
+            self.handlers[name] = handler
+
+        def connect(self, url, **kwargs):
+            self.url = url
+
+        def disconnect(self):
+            self.connected = False
+
+    monkeypatch.setitem(sys.modules, "socketio", types.SimpleNamespace(Client=FakeSio))
+    monkeypatch.setattr(mod, "socketClient", socket_module.socketClient)
+    with mod.ImSwitchClient(server.url) as client:
+        assert client._socket is None
+        sock = client.socketClient
+        assert sock.sio.url == f"http://127.0.0.1:{server.port}"
+        for i in range(250):
+            sock.sio.handlers["sigUpdateImage"]({"i": i})
+        assert len(sock.images) == socket_module.MAX_IMAGES
+        assert sock.get_images()[-1] == {"i": 249}
+        # current servers: MessagePack 'frame' events with a base64 JPEG, acknowledged
+        import base64, io, msgpack
+        import numpy as np
+        import PIL.Image
+        acks = []
+        sock.sio.emit = lambda event, data: acks.append((event, data))
+        buf = io.BytesIO()
+        PIL.Image.fromarray(np.full((4, 6), 200, np.uint8)).save(buf, format="JPEG")
+        sock.sio.handlers["frame"](msgpack.packb({
+            "metadata": {"frame_id": 7, "detector_name": "Andor"},
+            "image": base64.b64encode(buf.getvalue()).decode()}, use_bin_type=True))
+        assert acks == [("frame_ack", {"frame_id": 7})]
+        assert sock.latest_frame().shape == (4, 6)
+    assert not sock.sio.connected               # closed with the client
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

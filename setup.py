@@ -9,7 +9,7 @@ with open('README.md') as readme_file:
 
 
 
-requirements = [ "requests", "Pillow", "numpy", "matplotlib", "opencv-python", "python-socketio"]
+requirements = [ "requests", "Pillow", "numpy", "matplotlib", "opencv-python", "python-socketio", "msgpack"]
 
 test_requirements = [ ]
 
