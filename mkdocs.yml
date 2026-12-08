@@ -1,0 +1,76 @@
+site_name: imswitchclient
+site_description: Control an ImSwitch microscope from Python
+site_url: https://openuc2.github.io/imswitchclient/
+repo_url: https://github.com/openUC2/imswitchclient
+repo_name: openUC2/imswitchclient
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+
+nav:
+  - Home: index.md
+  - Connecting: connecting.md
+  - Finding functions: finding-functions.md
+  - How-to:
+      - Stage: howto/stage.md
+      - Camera and images: howto/camera.md
+      - Light sources: howto/light.md
+      - Jobs and macros: howto/jobs-and-macros.md
+      - Autofocus: howto/autofocus.md
+      - Files and data: howto/data.md
+  - Troubleshooting: troubleshooting.md
+  - Reference:
+      - Client and connecting: reference/client.md
+      - client.api: reference/api.md
+      - Errors: reference/errors.md
+      - Managers: reference/managers.md
+      - Smart microscopy: reference/smart.md
+  - Changelog: changelog.md
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [.]
+          options:
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            heading_level: 2
+            members_order: source
+            filters: ["!^_"]
+            docstring_style: google
+            docstring_options:
+              warn_missing_types: false
+            show_signature_annotations: false
+            separate_signature: true
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true

@@ -347,7 +347,7 @@ class aufgabenManager(object):
         return self._get("getAufgabenJob", name=name)
 
     def saveJob(self, job):
-        """Save (or overwrite) a job under its name; set job["metadata"]["macro"] = True
+        """Save (or overwrite) a job under its name; set ``job["metadata"]["macro"] = True``
         to make it a macro."""
         return self._post("saveAufgabenJob", job)
 
