@@ -142,5 +142,14 @@ def test_socket_opens_on_first_use_and_keeps_the_newest_images(server, monkeypat
     assert not sock.sio.connected               # closed with the client
 
 
+def test_every_import_style_gives_a_client(server):
+    import imswitchclient
+    from imswitchclient import ImSwitchClient as from_package       # the module, callable
+    from imswitchclient.ImSwitchClient import ImSwitchClient as cls
+    import imswitchclient.ImSwitchClient as imc
+    for make in (from_package, cls, imc.ImSwitchClient, imswitchclient.connect):
+        assert isinstance(make(server.url), cls)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

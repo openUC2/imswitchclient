@@ -2,6 +2,8 @@ import difflib
 import logging
 import os
 import re
+import sys
+import types
 import warnings
 from urllib.parse import urlsplit
 
@@ -421,3 +423,15 @@ class ImSwitchClient(object):
                             timeout=timeout).json()
 
 
+
+
+class _CallableModule(types.ModuleType):
+    """`from imswitchclient import ImSwitchClient` gives this module, not the class (the
+    package keeps the module under that name for `import imswitchclient.ImSwitchClient as
+    imc`). Calling it creates a client, as calling the class does."""
+
+    def __call__(self, *args, **kwargs):
+        return ImSwitchClient(*args, **kwargs)
+
+
+sys.modules[__name__].__class__ = _CallableModule
