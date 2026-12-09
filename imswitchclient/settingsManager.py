@@ -51,23 +51,30 @@ class settingsManager(object):
         response = self.parent.get_json(url, payload=payload)
         return response
 
-    def setDetectorROI(self, detector_name, x=None, y=None, w=None, h=None):
-        """Set detector Region of Interest (ROI)"""
+    def setDetectorROI(self, detector_name, x=None, y=None, w=None, h=None, full_frame=False):
+        """Crop the read-out to the region (x, y, w, h), in pixels of the full frame.
+
+        Leaving out the region, or `full_frame=True`, restores the full sensor. The server
+        widens the region to multiples of 4 and returns the region the camera reports.
+        """
         url = f"{self.parent.base_uri}/SettingsController/setDetectorROI"
-        payload = {
-            'detectorName': detector_name
-        }
-        # Add optional ROI parameters if provided
-        if x is not None:
-            payload['x'] = x
-        if y is not None:
-            payload['y'] = y
-        if w is not None:
-            payload['w'] = w
-        if h is not None:
-            payload['h'] = h
-        response = self.parent.get_json(url, payload=payload)
-        return response
+        payload = {'detectorName': detector_name}
+        spec = (getattr(self.parent, "_openapi", None) or {}).get("paths", {})
+        params = [q.get("name") for path, methods in spec.items()
+                  if path.endswith("/SettingsController/setDetectorROI")
+                  for op in methods.values() for q in op.get("parameters", [])]
+        if "x" in params:       # servers before frameStart/shape
+            payload.update({k: v for k, v in (('x', x), ('y', y), ('w', w), ('h', h))
+                            if v is not None})
+        else:                   # tuples go as repeated query parameters
+            if x is not None and y is not None:
+                payload['frameStart'] = [int(x), int(y)]
+            if w is not None and h is not None:
+                payload['shape'] = [int(w), int(h)]
+            if full_frame:
+                payload['fullFrame'] = 'true'
+        return self.parent.get_json(url, payload=payload)
+
     def getDetectorParameters(self):
         """Short summary (exposure/gain/blacklevel/mode/limits) of the current detector"""
         url = f"{self.parent.base_uri}/SettingsController/getDetectorParameters"
@@ -125,18 +132,28 @@ class settingsManager(object):
         return self.parent.get_json(url, payload=payload)
 
     def getCameraTemperature(self, detector_name=None):
-        """Sensor temperature and cooler state of a TEC camera, in °C.
+        """Sensor temperature and cooler state of a cooled camera, in °C.
 
         Returns {'temperature', 'target', 'tecOn', 'fanSpeed', 'overTemperature'};
-        a field is None when the camera does not report it.
+        a field is None when the camera does not report it. Reads the camera's
+        `hardwareParameters` (ToupTek) or its `temperature` / `target_temperature` /
+        `cooler` parameters (Andor).
         """
         status = self.getCameraStatus(detector_name)
         hw = status.get('hardwareParameters') or {}
+        params = status.get('parameters') or {}
+
+        def param(name):
+            p = params.get(name)
+            return p.get('value') if isinstance(p, dict) else None
+
+        def first(*values):
+            return next((v for v in values if v is not None), None)
         return {
-            'temperature': hw.get('temperature_c'),
-            'target': hw.get('tec_target_c'),
-            'tecOn': hw.get('tec_on'),
-            'fanSpeed': hw.get('fan_speed'),
+            'temperature': first(hw.get('temperature_c'), param('temperature')),
+            'target': first(hw.get('tec_target_c'), param('target_temperature')),
+            'tecOn': first(hw.get('tec_on'), param('cooler')),
+            'fanSpeed': first(hw.get('fan_speed'), param('fan_mode')),
             'overTemperature': hw.get('tec_over_temperature'),
         }
 

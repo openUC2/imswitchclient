@@ -11,8 +11,20 @@ class positionersManager(object):
     
     def __init__(self, parent):
         self.parent = parent
-        self.allStageNames = self.getAllDeviceNames()
-        
+        self._names = None
+
+    @property
+    def allStageNames(self):
+        """Names of the positioners, asked once on first use (calls that leave out
+        `positioner_name` use the first)."""
+        if self._names is None:
+            self._names = self.getAllDeviceNames()
+        return self._names
+
+    @allStageNames.setter
+    def allStageNames(self, names):
+        self._names = names
+
     def getAllDeviceNames(self):
         url = f"{self.parent.base_uri}/PositionerController/getPositionerNames"
         headers = {'accept': 'application/json'}

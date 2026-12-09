@@ -11,7 +11,8 @@ class communicationManager(object):
         return response
     
     def getImage(self):
-        """Get an image from the communication channel"""
+        """Not available: ImSwitch does not export CommunicationChannel.get_image, so
+        this fails with a 404. Use client.recordingManager.snapNumpyToFastAPI()."""
         url = f"{self.parent.base_uri}/CommunicationChannel/get_image"
         headers = {'accept': 'application/json'}
         response = self.parent.get_json(url, headers=headers)

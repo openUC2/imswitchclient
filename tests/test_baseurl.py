@@ -15,8 +15,20 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import imswitchclient.ImSwitchClient as mod  # noqa: E402
 from imswitchclient.ImSwitchClient import ImSwitchClient  # noqa: E402
 
-mod.ImSwitchClient.get_json = lambda self, *a, **k: None   # no server needed
-mod.socketClient = lambda **kwargs: None
+_saved = {}
+
+
+def setup_module():
+    """No server needed: the connection check answers None. Restored afterwards, so
+    the other test modules get the real HTTP layer."""
+    _saved.update(get_json=mod.ImSwitchClient.get_json, socketClient=mod.socketClient)
+    mod.ImSwitchClient.get_json = lambda self, *a, **k: None
+    mod.socketClient = lambda **kwargs: None
+
+
+def teardown_module():
+    mod.ImSwitchClient.get_json = _saved["get_json"]
+    mod.socketClient = _saved["socketClient"]
 
 CASES = [
     # a URL without a port means the scheme's port, not the ImSwitch default
@@ -58,7 +70,8 @@ def test_derived_uris():
 
 
 if __name__ == "__main__":
-    for name, fn in sorted(globals().items()):
+    setup_module()
+    for name, fn in sorted(list(globals().items())):
         if name.startswith("test_"):
             fn()
             print(f"ok  {name}")

@@ -55,6 +55,18 @@ class Recorder:
         return next(c for c in reversed(self.calls) if c[1] == endpoint)
 
 
+_ORIGINAL = {"get_json": mod.ImSwitchClient.get_json,
+             "post_json": mod.ImSwitchClient.post_json,
+             "socketClient": mod.socketClient}
+
+
+def tearDownModule():
+    """Give the other test modules the real HTTP layer back."""
+    mod.ImSwitchClient.get_json = _ORIGINAL["get_json"]
+    mod.ImSwitchClient.post_json = _ORIGINAL["post_json"]
+    mod.socketClient = _ORIGINAL["socketClient"]
+
+
 def make_client():
     rec = Recorder()
     rec.answers["PositionerController/getPositionerNames"] = ["ESP32Stage"]
@@ -175,6 +187,30 @@ class TestSettings(unittest.TestCase):
                          ("POST", {"detectorName": "Toupcam", "name": "target_temperature",
                                    "value": -30}))
 
+    def test_camera_temperature_from_andor_parameters(self):
+        client, rec = make_client()
+        rec.answers["SettingsController/getCameraStatus"] = {"parameters": {
+            "temperature": {"value": -60.03}, "target_temperature": {"value": -60},
+            "cooler": {"value": True}, "fan_mode": {"value": "full"}}}
+        t = client.settingsManager.getCameraTemperature("Andor")
+        self.assertEqual((t["temperature"], t["target"], t["tecOn"], t["fanSpeed"]),
+                         (-60.03, -60, True, "full"))
+
+    def test_roi_as_the_server_expects_it(self):
+        client, rec = make_client()
+        client.settingsManager.setDetectorROI("Cam", 100, 40, 200, 120)
+        self.assertEqual(rec.last("SettingsController/setDetectorROI")[2],
+                         {"detectorName": "Cam", "frameStart": [100, 40], "shape": [200, 120]})
+        client.settingsManager.setDetectorROI("Cam", full_frame=True)
+        self.assertEqual(rec.last("SettingsController/setDetectorROI")[2],
+                         {"detectorName": "Cam", "fullFrame": "true"})
+        # servers before frameStart/shape took x, y, w, h
+        client._openapi = {"paths": {"/api/SettingsController/setDetectorROI": {"get": {
+            "parameters": [{"name": n} for n in ("detectorName", "x", "y", "w", "h")]}}}}
+        client.settingsManager.setDetectorROI("Cam", 1, 2, 3, 4)
+        self.assertEqual(rec.last("SettingsController/setDetectorROI")[2],
+                         {"detectorName": "Cam", "x": 1, "y": 2, "w": 3, "h": 4})
+
     def test_detector_mode(self):
         client, rec = make_client()
         client.settingsManager.setDetectorMode("Toupcam", is_auto=False)
@@ -225,6 +261,12 @@ class TestRecording(unittest.TestCase):
         self.assertEqual(int(image[2, 3]), 11)
         self.assertIsNone(mod.recordingManager.previewToNumpy({}))
 
+    def test_start_recording_sends_the_servers_argument_names(self):
+        client, rec = make_client()
+        client.recordingManager.startRecording(SaveFormat.OME_ZARR, file_name="run1")
+        self.assertEqual(rec.last("RecordingController/startRecording")[2],
+                         {"mSaveFormat": SaveFormat.OME_ZARR.value, "fileName": "run1"})
+
     def test_data_url(self):
         client, _ = make_client()
         self.assertEqual(client.recordingManager.dataUrl("/recordings/2026/a.tif"),
@@ -256,6 +298,92 @@ class TestLiveView(unittest.TestCase):
         self.assertEqual(method, "POST")
         self.assertEqual(query, {"protocol": "jpeg", "force": False, "detectorName": "Toupcam"})
         self.assertEqual(body, {"jpeg_quality": 50})
+
+
+TURRET = {
+    "name": "Shutter_turret", "title": "Shutter turret", "description": "3-slot turret",
+    "parameters": {
+        "position": {"type": "choice", "default": "shut", "choices": ["open", "beta", "shut"],
+                     "title": "Slot"},
+        "home_s": {"type": "number", "default": 2, "minimum": 0.1, "maximum": 10.0, "unit": "s"},
+        "drive": {"type": "number", "default": 1023, "minimum": 0.0, "ui": "hidden"},
+    },
+}
+
+
+class TestAufgaben(unittest.TestCase):
+    RUN = "AufgabenController/runAufgabenMacro"
+    STATUS = "AufgabenController/getAufgabenStatus"
+
+    def client(self, states=("running", "finished")):
+        client, rec = make_client()
+        rec.answers["AufgabenController/listAufgabenMacros"] = [TURRET]
+        rec.answers[self.RUN] = {"run_id": "r1", "folder": None}
+        states = iter(states)
+        rec.answers[self.STATUS] = lambda p: {"run_id": "r1", "job": "Shutter turret",
+                                              "state": next(states), "message": "pin error"}
+        return client, rec
+
+    def test_macro_object_runs_with_defaults_and_waits(self):
+        client, rec = self.client()
+        macros = client.aufgabenManager.macros
+        self.assertIn("Shutter_turret", dir(macros))
+        status = macros.Shutter_turret(position="beta", poll=0)
+        self.assertEqual(status["state"], "finished")
+        method, _, _, body = rec.last(self.RUN)
+        self.assertEqual(method, "POST")
+        self.assertEqual(body, {"name": "Shutter_turret", "parameters": {"position": "beta"},
+                                "confirmed": False})
+        self.assertEqual(rec.endpoints().count(self.STATUS), 2)
+
+    def test_bad_values_fail_before_anything_is_sent(self):
+        client, rec = self.client()
+        for bad in ({"position": "closed"}, {"home_s": 60}, {"slot": "shut"}):
+            with self.assertRaises(ValueError):
+                client.aufgabenManager.runMacro("Shutter_turret", **bad)
+        self.assertNotIn(self.RUN, rec.endpoints())
+        with self.assertRaises(KeyError):
+            client.aufgabenManager.getMacro("Shutter")
+
+    def test_failed_run_raises_with_the_server_message(self):
+        from imswitchclient.aufgabenManager import AufgabenError
+        client, _ = self.client(states=("running", "failed"))
+        with self.assertRaises(AufgabenError) as ctx:
+            client.aufgabenManager.runMacro("Shutter_turret", poll=0)
+        self.assertIn("pin error", str(ctx.exception))
+
+    def test_no_wait_returns_the_run_id(self):
+        client, rec = self.client()
+        started = client.aufgabenManager.runMacro("Shutter_turret", wait=False)
+        self.assertEqual(started["run_id"], "r1")
+        self.assertNotIn(self.STATUS, rec.endpoints())
+
+    def test_help_and_curl(self):
+        client, _ = self.client()
+        macro = client.aufgabenManager.getMacro("Shutter_turret")
+        self.assertEqual(macro.signature(), "Shutter_turret(position='shut', home_s=2)")
+        self.assertIn("one of ['open', 'beta', 'shut']", macro.help())
+        self.assertIn("[advanced]", macro.help())
+        curl = macro.curl(position="open")
+        self.assertIn("http://pi:80/imswitch/api/AufgabenController/runAufgabenMacro", curl)
+        self.assertIn('"parameters": {"position": "open"}', curl)   # timing stays the macro's
+
+    def test_describe_task(self):
+        client, rec = make_client()
+        rec.answers["AufgabenController/getAufgabenCatalog"] = [{
+            "id": "set_illumination", "kind": "task", "category": "Illumination",
+            "title": "Set illumination", "available": True,
+            "flags": {"emits_light": True, "moves_z": False},
+            "schema": {"required": ["source"], "properties": {
+                "source": {"type": "string", "enum": ["LASER1", "LED"]},
+                "intensity": {"anyOf": [{"type": "number"}, {"type": "null"}], "default": None},
+            }}}]
+        self.assertEqual(client.aufgabenManager.listTasks("illumination")[0]["parameters"],
+                         ["source", "intensity"])
+        text = client.aufgabenManager.describeTask("set_illumination")
+        self.assertIn("source: string, required  one of ['LASER1', 'LED']", text)
+        self.assertIn("intensity: number = None", text)
+        self.assertIn("emits_light", text)
 
 
 if __name__ == "__main__":

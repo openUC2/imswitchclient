@@ -1,0 +1,54 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e ".[test,smart]"
+      - run: pytest -q tests
+
+  # The documentation's examples, and every endpoint the managers call, against
+  # ImSwitch's simulated microscope (ImSwitch master, in Docker).
+  simulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[test]" nbclient nbformat ipykernel
+      - name: Start a simulated ImSwitch
+        run: |
+          mkdir -p sim/config sim/data
+          cp -r tests/sim/. sim/config/
+          sudo chown -R 1000:1000 sim          # the container runs as user pi (1000)
+          docker run -d --name imswitch -p 8001:8001 \
+            -e HTTP_PORT=8001 -e SSL=false -e HEADLESS=1 -e UPDATE_CONFIG=0 \
+            -e CONFIG_PATH=/config -e DATA_PATH=/data -e EXT_DATA_PATH=/data \
+            -v "$PWD/sim/config:/config" -v "$PWD/sim/data:/data" \
+            ghcr.io/openuc2/imswitch:edge
+          for i in $(seq 1 100); do
+            curl -sf http://localhost:8001/imswitch/openapi.json -o /dev/null && exit 0
+            sleep 3
+          done
+          docker logs imswitch | tail -50
+          exit 1
+      - run: pytest -q tests/test_docs.py
+        env:
+          IMSWITCH_TEST_URL: http://localhost:8001
+      - if: failure()
+        run: docker logs imswitch | tail -100
